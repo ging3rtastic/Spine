@@ -1,0 +1,11 @@
+# Files Cloudflare must NOT publish (the app is served straight from the repo root).
+.git
+.github
+.assetsignore
+.wrangler
+node_modules
+docs
+CLAUDE.md
+README.md
+wrangler.jsonc
+.gitignore

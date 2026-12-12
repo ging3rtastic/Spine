@@ -1,0 +1,13 @@
+// Cloudflare Workers static-assets config. There is no Worker script and no build step: Cloudflare
+// serves the files in this folder as they are. Deploy with `npx wrangler deploy`, or connect the
+// GitHub repo in the Cloudflare dashboard so every push to main deploys (see README.md).
+{
+  "name": "spine",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    // The app lives at the repo root (so GitHub Pages keeps working too); .assetsignore keeps the
+    // docs, config and git metadata from being published.
+    "directory": ".",
+    "not_found_handling": "none"
+  }
+}

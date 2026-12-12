@@ -43,8 +43,11 @@ There is no build step, package manager, or test suite. To develop:
 - Open `index.html` directly in a browser, or serve the folder with any static file server (a real HTTP
   origin is required for the service worker and camera/`BarcodeDetector` access to work, e.g.
   `npx serve .` or `python -m http.server`).
-- Deployment is via GitHub Pages: push/upload the root files to a repo and enable Pages on branch `main`,
-  folder `/ (root)` (see README.md for exact steps).
+- Deployment is Cloudflare Workers static assets (`wrangler.jsonc`, no Worker script, no build): the
+  repo root is the assets directory, `.assetsignore` keeps `docs/`, `CLAUDE.md`, `README.md` and config
+  unpublished — **add any new non-app file there**. `_headers` sets no-cache on the shell. The dashboard's
+  Git integration deploys on push to `main`; `npx wrangler dev` serves it locally. Files stay at the
+  root so the older GitHub Pages copy keeps working during the move (see README.md).
 
 ## Architecture
 
@@ -95,9 +98,11 @@ There is no build step, package manager, or test suite. To develop:
     it?" row in the detail view and shown as a small colored badge on the shelf cover — a shopping aid,
     independent of `status`. See `docs/architecture.md` → "Ownership marks".
   - Settings → "View reading stats" opens `renderStats()`: books read / pages / top genres / longest book,
-    toggleable This Year vs. All Time, computed on demand from `state.library` via `computeStats()`. Relies
-    on `finishedAt` (stamped when a book's status becomes "read") — see `docs/architecture.md` → "Reading
-    stats".
+    for any single year (one pill per year with finished books) or All Time, computed on demand from
+    `state.library` via `computeStats()`. Relies on `finishedAt` (stamped when a book's status becomes
+    "read", editable in the detail view) — see `docs/architecture.md` → "Reading stats".
+  - The Read shelf groups books under a heading per year finished (`finishYear()`) once they span more
+    than one year, so it stays browsable over many years.
 - `sw.js` — service worker implementing a network-first strategy for the app shell files listed in
   `SHELL_FILES` (network first, cache as offline fallback only — see "PWA update model" above) and network
   passthrough for everything else (Google Books API calls, fonts).

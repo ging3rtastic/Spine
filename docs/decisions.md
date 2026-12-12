@@ -2,6 +2,30 @@
 
 Short entries on *why*, for choices that weren't obvious. Newest first.
 
+## Cloudflare Workers static assets, with the files left at the repo root
+
+Moved hosting from GitHub Pages to Cloudflare. Chose Workers static assets over Cloudflare Pages because
+Cloudflare now steers new projects there; for a plain static folder they behave the same, and there is
+still no Worker script and no build. `.assetsignore` does the job a `public/` folder would: moving the app
+into `public/` would have been tidier but would break the GitHub Pages copy (Pages only serves `/` or
+`/docs`) the moment it hit `main`, stranding the installed app mid-migration. Keeping the root lets both
+run side by side until the books have been moved over.
+
+The move itself can't be automatic: `localStorage` belongs to one origin, so the new address starts empty.
+The existing sync code / export-import already solve exactly this, so no migration code was written.
+
+## Years are data, not a mode
+
+Stats used to have a "This Year" / "All Time" toggle, which silently empties on 1 January and gives no way
+to look back at last year. Replaced with one pill per year that actually has finished books, so the list
+grows by itself and no year is hard-coded anywhere. Same reasoning for grouping the Read shelf by finish
+year: a flat shelf sorted by author is fine at 30 books and unbrowsable at 300. Grouping only kicks in once
+there's more than one year, so a first-year library looks exactly as before.
+
+`finishedAt` became editable because it now matters more — it's what files a book under a year — and it
+was previously only ever "the moment you tapped Read", which is wrong for books marked late or moved
+back and forth.
+
 ## Spine links out to the library catalogue; it cannot log in to one
 
 The obvious ask, once books are marked "At library", is for Spine to do what Libby does: add your

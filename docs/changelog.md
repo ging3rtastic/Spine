@@ -2,6 +2,19 @@
 
 Dated, one-line-per-change log of what actually shipped. Newest first.
 
+## 2026-12-12
+
+- Ready for more than one year: Reading Stats has a pill per year (plus All Time with a "By year"
+  breakdown) instead of only "This Year", which would have emptied on 1 January.
+- Read shelf groups books under a heading per year finished once they span more than one year.
+- Read books get an editable "Finished" date in the detail view (decides which year a book counts for;
+  legacy books show their `addedAt` guess).
+- App asks for persistent storage (`navigator.storage.persist()`) so the library isn't evictable.
+- Hosting moves to Cloudflare Workers static assets: `wrangler.jsonc`, `.assetsignore`, `_headers`,
+  `.gitignore`. Files stay at the repo root so GitHub Pages keeps working in parallel. README has the
+  dashboard steps and how to bring books across (sync code or export/import — storage is per address).
+- `APP_VERSION` → 23.
+
 ## 2026-09-24 (9)
 
 - The catalogue button copies **title + author**, comma separated, never the ISBN. Tested on the real

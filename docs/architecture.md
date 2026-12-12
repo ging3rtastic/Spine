@@ -10,6 +10,9 @@ Deeper reference than CLAUDE.md. Read CLAUDE.md first for the overview.
 | `app.js` | The entire app: state, rendering, event wiring, Google Books lookup, barcode scanning. |
 | `sw.js` | Service worker: network-first for app-shell files (offline fallback only), network passthrough for everything else (API calls, fonts). |
 | `manifest.json` | PWA manifest — icons, theme colors, standalone display mode. |
+| `wrangler.jsonc` | Cloudflare Workers static-assets config (no script). Assets directory is the repo root. |
+| `.assetsignore` | Paths Cloudflare must not publish (`docs/`, `CLAUDE.md`, `README.md`, config, `.git`). New non-app files go here. |
+| `_headers` | Cloudflare response headers: `no-cache` on `sw.js` and the shell, manifest content type. |
 | `icons/` | Directory containing `icon-192.png`, `icon-512.png`, `icon-512-maskable.png`, referenced by the manifest, HTML head, and service worker's `SHELL_FILES`. |
 
 ## Data model
@@ -96,6 +99,9 @@ Practical effect: **while online, the app is always current on the next load —
 counter; on `activate` any cache whose name doesn't match it gets deleted, which only matters if you
 deliberately rename it later. Non-shell requests (Google Books API, Google Fonts) always go straight to the
 network, uncached, same as before.
+
+`navigator.storage.persist()` is requested on boot so the browser treats `localStorage` as durable rather
+than evictable under storage pressure (installed PWAs usually get this anyway).
 
 This replaced an earlier cache-first strategy that required manually bumping `CACHE_NAME` on every shell
 change — that approach was dropped because it was easy to forget (happened twice) and doesn't fit rapid
@@ -190,15 +196,26 @@ different truncation levels.
 
 Settings panel → "View reading stats" opens `renderStats()` (same `.scanner-overlay` full-screen pattern as
 Detail/Settings/Scanner). `computeStats(scope)` is a pure function: filters `state.library` to
-`status === "read"`, and for `scope === "year"` further filters to books where
-`finishedAt || addedAt` falls in the current calendar year (`scope === "all"` skips that filter). From the
+`status === "read"`, and when `scope` is a year (a number) further filters to books whose `finishYear()`
+(year of `finishedAt || addedAt`) equals it (`scope === "all"` skips that filter). From the
 scoped set it derives: count, total pages (summing `pageCount`, treating missing as 0), a genre tally (split
 each book's `categories` on `,`, count occurrences, take the top 5), and the single longest book by
 `pageCount`. Nothing beyond `finishedAt` is persisted for this — everything else is computed on demand each
 time the overlay opens, so there's no separate stats state to keep in sync with the library.
 
-`state.statsScope` ("year" | "all", default "year") drives the scope toggle, styled as two `.pill` buttons
-reusing the same active/inactive styling as status pills elsewhere. Opening Stats closes Settings first
+`state.statsScope` (a year number or "all", default the current year) drives the scope pills: one per
+year from `readYears()` (every year with a finished book, plus the current year, newest first; the current
+one is labelled "This Year") and "All Time". All Time also lists a "By year" breakdown whose rows jump to
+that year. If the chosen year drops out of the list it resets to the current year. Nothing is tied to a
+hard-coded year, so the app rolls over on 1 January with no change.
+
+`finishedAt` is editable: a read book's detail view has a "Finished" date input (`setFinishedDate()`),
+stored at local noon so a timezone shift can't move it across a day or year boundary. For legacy books
+without `finishedAt` the input shows the `addedAt` fallback with a hint that it's a guess.
+
+The Read shelf (`renderShelfTab()`) splits into one `.shelf-case` per finish year, newest first, with a
+`.shelf-year` heading, as soon as its books span more than one year; with a single year it renders as one
+shelf as before. Opening Stats closes Settings first
 (`stats-btn`'s click handler sets `settingsOpen = false` alongside `statsOpen = true`) since both are
 full-screen `.scanner-overlay`s and only one should be up at a time — same one-overlay-at-a-time convention
 already implicit for Scanner/Detail/Settings.

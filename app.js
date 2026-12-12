@@ -1,5 +1,5 @@
 // Bump alongside sw.js's CACHE_NAME so the on-screen tag confirms an update landed.
-const APP_VERSION = "22";
+const APP_VERSION = "23";
 
 // ---------- Icons (inline SVG, stroke style to match lucide look) ----------
 const ICON = {
@@ -64,7 +64,9 @@ const state = {
   syncStatus: "idle",
   syncCodeInput: "",
   statsOpen: false,
-  statsScope: "year", // "year" | "all"
+  // A calendar year (number) or "all". Defaults to the current year; earlier years stay one tap
+  // away in the Stats view, so nothing disappears when the year rolls over.
+  statsScope: new Date().getFullYear(),
   // "off" is stored explicitly: an absent key means "never chosen", which still gets the default.
   librarySystem: localStorage.getItem("spine.librarySystem") || "cct",
 };
@@ -416,6 +418,16 @@ function setStatus(id, status) {
   }
   saveLibrary();
   render();
+}
+// Takes the YYYY-MM-DD from a date input. Stored at local noon so a timezone shift can never push
+// a book into the neighbouring day — or, on 31 Dec / 1 Jan, the neighbouring year.
+function setFinishedDate(id, ymd) {
+  const b = state.library.find(x => x.id === id);
+  const m = String(ymd || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!b || !m) return;
+  b.finishedAt = new Date(+m[1], +m[2] - 1, +m[3], 12).getTime();
+  saveLibrary();
+  // No render(), for the same reason as setSeries: the shelf regroups when the detail view closes.
 }
 function setOwnership(id, mark) {
   const b = state.library.find(x => x.id === id);
@@ -865,15 +877,34 @@ function shelves() {
   return { "to-read": shelf("to-read"), reading: shelf("reading"), read: shelf("read") };
 }
 
+// When a book was finished. Books finished before finishedAt existed fall back to addedAt; an
+// acknowledged approximation rather than a migration (see decisions.md), correctable per book.
+function finishedTime(b) {
+  return b.finishedAt || b.addedAt || null;
+}
+function finishYear(b) {
+  const t = finishedTime(b);
+  return t ? new Date(t).getFullYear() : null;
+}
+// Every year that has at least one finished book, plus the current year, newest first.
+function readYears() {
+  const years = new Set([new Date().getFullYear()]);
+  for (const b of state.library) {
+    if (b.status === "read" && finishYear(b)) years.add(finishYear(b));
+  }
+  return Array.from(years).sort((a, b) => b - a);
+}
+function dateInputValue(t) {
+  const d = new Date(t);
+  const pad = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 // Derives everything the Stats view shows from state.library on demand — no separate persisted
-// state beyond finishedAt. Books finished before finishedAt existed fall back to addedAt; an
-// acknowledged approximation rather than a migration, since this is a single-user app.
+// state beyond finishedAt. `scope` is a calendar year (number) or "all".
 function computeStats(scope) {
-  const currentYear = new Date().getFullYear();
   const read = state.library.filter(b => b.status === "read");
-  const scoped = scope === "year"
-    ? read.filter(b => new Date(b.finishedAt || b.addedAt).getFullYear() === currentYear)
-    : read;
+  const scoped = scope === "all" ? read : read.filter(b => finishYear(b) === scope);
 
   const totalPages = scoped.reduce((sum, b) => sum + (b.pageCount || 0), 0);
 
@@ -889,7 +920,14 @@ function computeStats(scope) {
 
   const longest = scoped.reduce((max, b) => (b.pageCount || 0) > (max?.pageCount || 0) ? b : max, null);
 
-  return { count: scoped.length, totalPages, topGenres, longest };
+  const perYear = new Map();
+  for (const b of scoped) {
+    const y = finishYear(b);
+    if (y) perYear.set(y, (perYear.get(y) || 0) + 1);
+  }
+  const byYear = Array.from(perYear.entries()).sort((a, b) => b[0] - a[0]);
+
+  return { count: scoped.length, totalPages, topGenres, longest, byYear };
 }
 
 function openDetail(id, source) {
@@ -1007,9 +1045,29 @@ function renderShelfTab() {
     read: "Your finished shelf is empty. Books you finish will land here.",
   }[state.tab];
 
-  const body = s.length === 0
-    ? renderEmpty(meta.icon, emptyText)
-    : `<div class="shelf-case">${s.map(renderShelfItem).join("")}</div>`;
+  let body;
+  if (s.length === 0) {
+    body = renderEmpty(meta.icon, emptyText);
+  } else if (state.tab === "read" && new Set(s.map(finishYear)).size > 1) {
+    // One shelf per year finished, newest first, so the Read shelf stays browsable as it grows
+    // over the years. Within a year, the usual author/series order from shelves() is kept.
+    const groups = new Map();
+    for (const b of s) {
+      const y = finishYear(b) || "Undated";
+      if (!groups.has(y)) groups.set(y, []);
+      groups.get(y).push(b);
+    }
+    const keys = Array.from(groups.keys()).sort((a, b) =>
+      a === "Undated" ? 1 : b === "Undated" ? -1 : b - a);
+    body = keys.map(y => {
+      const list = groups.get(y);
+      return `
+        <h2 class="shelf-year">${esc(String(y))}<span>${list.length} book${list.length === 1 ? "" : "s"}</span></h2>
+        <div class="shelf-case">${list.map(renderShelfItem).join("")}</div>`;
+    }).join("");
+  } else {
+    body = `<div class="shelf-case">${s.map(renderShelfItem).join("")}</div>`;
+  }
 
   const count = `${s.length} book${s.length === 1 ? "" : "s"}`;
   const toBuy = state.tab === "to-read" ? s.filter(b => b.owned === "buy").length : 0;
@@ -1107,6 +1165,20 @@ function renderDetail() {
       </div>`
     : "";
 
+  const finishedBlock = isLibraryBook && book.status === "read" && finishedTime(book)
+    ? `<div class="detail-field">
+        <span class="detail-field-label">Finished</span>
+        <div class="series-row">
+          <input class="series-input" id="finished-date" type="date"
+                 value="${dateInputValue(finishedTime(book))}" max="${dateInputValue(Date.now())}"
+                 aria-label="Date finished" />
+        </div>
+        <span class="series-hint">${book.finishedAt
+          ? "Decides which year this book counts towards in your stats."
+          : "Guessed from when the book was added — set the real date if you know it."}</span>
+      </div>`
+    : "";
+
   // Shown for search results too, not just shelved books: "is it at the library?" is exactly the
   // question you ask before deciding whether to shelve or buy something.
   const libraryBtn = renderLibraryLink(book, "library-btn", "Find at %s");
@@ -1133,6 +1205,7 @@ function renderDetail() {
         ${desc}
         <div class="pill-row">${actionPills}</div>
         ${libraryBlock}
+        ${finishedBlock}
         ${ownRow}
         ${seriesBlock}
         ${link}
@@ -1262,12 +1335,33 @@ function renderSettings() {
 
 function renderStats() {
   if (!state.statsOpen) return "";
-  const stats = computeStats(state.statsScope);
+  const years = readYears();
+  const thisYear = new Date().getFullYear();
+  // A year chosen earlier can drop out of the list (e.g. its last book was moved off Read).
+  if (state.statsScope !== "all" && !years.includes(state.statsScope)) state.statsScope = thisYear;
+  const scope = state.statsScope;
+  const stats = computeStats(scope);
+
+  const emptyText = scope === "all"
+    ? "No books finished yet — mark one Read to see your stats here."
+    : scope === thisYear
+      ? "No books finished yet this year — mark one Read to see your stats here."
+      : `No books finished in ${scope}.`;
+
+  const byYear = scope === "all" && stats.byYear.length > 1 ? `
+        <div class="settings-section">
+          <h3>By year</h3>
+          <div class="stats-genre-list">
+            ${stats.byYear.map(([y, c]) => `
+              <button class="stats-genre-row stats-year-row" data-statsscope="${y}">
+                <span>${y}</span>
+                <span class="stats-genre-count">${c} book${c === 1 ? "" : "s"}</span>
+              </button>`).join("")}
+          </div>
+        </div>` : "";
 
   const body = stats.count === 0
-    ? renderEmpty(ICON.check, state.statsScope === "year"
-        ? "No books finished yet this year — mark one Read to see your stats here."
-        : "No books finished yet — mark one Read to see your stats here.")
+    ? renderEmpty(ICON.check, emptyText)
     : `
       <div class="stat-tiles">
         <div class="stat-tile">
@@ -1279,6 +1373,7 @@ function renderStats() {
           <div class="stat-label">pages read</div>
         </div>
       </div>
+      ${byYear}
       ${stats.topGenres.length ? `
         <div class="settings-section">
           <h3>Top genres</h3>
@@ -1303,8 +1398,9 @@ function renderStats() {
       <div class="stats-body">
         <h2 class="settings-title">Reading Stats</h2>
         <div class="pill-row stats-scope-row">
-          <button class="pill ${state.statsScope === "year" ? "active" : ""}" data-statsscope="year">This Year</button>
-          <button class="pill ${state.statsScope === "all" ? "active" : ""}" data-statsscope="all">All Time</button>
+          ${years.map(y => `
+            <button class="pill ${scope === y ? "active" : ""}" data-statsscope="${y}">${y === thisYear ? "This Year" : y}</button>`).join("")}
+          <button class="pill ${scope === "all" ? "active" : ""}" data-statsscope="all">All Time</button>
         </div>
         ${body}
       </div>
@@ -1381,6 +1477,10 @@ function attachEvents() {
     const saveSeries = () => setSeries(state.detailId, seriesName.value, seriesNum.value);
     seriesName.addEventListener("change", saveSeries);
     seriesNum.addEventListener("change", saveSeries);
+  }
+  const finishedDate = document.getElementById("finished-date");
+  if (finishedDate) {
+    finishedDate.addEventListener("change", () => setFinishedDate(state.detailId, finishedDate.value));
   }
   document.querySelectorAll("[data-remove]").forEach(el => {
     el.addEventListener("click", () => removeBook(el.dataset.remove));
@@ -1463,7 +1563,11 @@ function attachEvents() {
   const statsClose = document.getElementById("stats-close");
   if (statsClose) statsClose.addEventListener("click", () => { state.statsOpen = false; render(); });
   document.querySelectorAll("[data-statsscope]").forEach(el => {
-    el.addEventListener("click", () => { state.statsScope = el.dataset.statsscope; render(); });
+    el.addEventListener("click", () => {
+      const v = el.dataset.statsscope;
+      state.statsScope = v === "all" ? "all" : Number(v);
+      render();
+    });
   });
 }
 
@@ -1569,6 +1673,10 @@ window.addEventListener("resize", setAppHeight);
 window.addEventListener("orientationchange", setAppHeight);
 
 render();
+
+// Ask the browser not to evict this origin's storage under pressure — the library is meant to
+// last for years. Installed PWAs usually get this automatically; harmless where it's refused.
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
 // Top up missing ratings in the background, after the first paint has settled.
 setTimeout(backfillRatings, 2000);
